@@ -8,6 +8,7 @@
 #include "browser/location_presentation.h"
 #include "config/keybinds.h"
 #include "config/settings.h"
+#include "config/view_preference_writer.h"
 #include "core/deferred_call.h"
 #include "core/input/key_modifiers.h"
 #include "core/input/key_symbols.h"
@@ -94,9 +95,10 @@ namespace {
 
 ArchiveController::ArchiveController(
     PageContext& page, luciole::FileLauncher& launcher, luciole::FileIconCache& icons, WaylandConnection& connection,
-    DragDropController& dragDrop
+    DragDropController& dragDrop, luciole::ViewPreferenceWriter& preferences
 )
-    : m_page(page), m_launcher(launcher), m_icons(icons), m_connection(connection), m_dragDrop(dragDrop) {}
+    : m_page(page), m_launcher(launcher), m_icons(icons), m_connection(connection), m_dragDrop(dragDrop),
+      m_preferences(preferences) {}
 
 ArchiveController::~ArchiveController() {
   for (const auto& frame : std::views::reverse(m_frames)) {
@@ -343,9 +345,8 @@ void ArchiveController::openDialog(
   const auto base = compress ? *parent : containingFolder(source);
   const auto archiveCount = compress ? 1 : sources.size();
   const bool batch = archiveCount > 1;
-  const std::string name = (sources.size() == 1 ? source.displayName().value_or(i18n::tr("archive.action.label"))
-                                                : i18n::tr("archive.action.label"))
-      + (formats.empty() ? ".zip" : std::string(formats.front().suffix));
+  const std::string name = sources.size() == 1 ? source.displayName().value_or(i18n::tr("archive.action.label"))
+                                               : i18n::tr("archive.action.label");
   auto root = std::make_unique<ArchiveDialog>(
       compress, name, luciole::locationEditText(compress || batch ? base : destination(source)),
       [this, sources = std::move(sources), selected = std::move(selected), base, compress](
@@ -382,10 +383,21 @@ void ArchiveController::openDialog(
         if (!started) {
           return i18n::tr("archive.error.start-failed");
         }
+        if (compress) {
+          // Save only if something is changed.
+          const auto& current = m_page.settings();
+          if (format != current.archiveFormat || level != current.archiveCompressionLevel) {
+            m_preferences.submit(
+                {{luciole::BrowserPreference::ArchiveFormat, format},
+                 {luciole::BrowserPreference::ArchiveCompressionLevel, level}}
+            );
+          }
+        }
         m_page.dismissPopup();
         return {};
       },
-      [this] { m_page.dismissPopup(); }, archiveCount
+      [this] { m_page.dismissPopup(); }, archiveCount, m_page.settings().archiveFormat,
+      m_page.settings().archiveCompressionLevel
   );
   auto* dialog = root.get();
   m_page.showDialog(std::move(root), DialogWidth::Medium);
