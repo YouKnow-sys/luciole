@@ -386,11 +386,15 @@ void ArchiveController::openDialog(
         if (compress) {
           // Save only if something is changed.
           const auto& current = m_page.settings();
-          if (format != current.archiveFormat || level != current.archiveCompressionLevel) {
-            m_preferences.submit(
-                {{luciole::BrowserPreference::ArchiveFormat, format},
-                 {luciole::BrowserPreference::ArchiveCompressionLevel, level}}
-            );
+          std::vector<luciole::OverrideEdit> edits;
+          if (format != current.archiveFormat) {
+            edits.emplace_back(luciole::BrowserPreference::ArchiveFormat, format);
+          }
+          if (level != current.archiveCompressionLevel) {
+            edits.emplace_back(luciole::BrowserPreference::ArchiveCompressionLevel, level);
+          }
+          if (!edits.empty()) {
+            m_preferences.submit(edits);
           }
         }
         m_page.dismissPopup();
