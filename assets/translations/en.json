@@ -266,10 +266,9 @@
   },
   "app": {
     "limit": {
-      "pages": "The browser-page limit has been reached.",
+      "pages": "Browser page limit reached.",
       "tabs": "Close a tab before opening another.",
-      "tabs-window": "Close a tab before opening another window.",
-      "windows": "The eight-window limit has been reached."
+      "tabs-window": "Close a tab before opening another window."
     },
     "setup": {
       "select-placeholder": "Select…"
@@ -484,6 +483,7 @@
       "command-required": "Encrypted 7z and RAR archives need the 7-Zip command (7zz or 7z) installed.",
       "encrypted-links-unsupported": "Encrypted 7z link metadata is not supported yet.",
       "extract-limit": "The 7-Zip command could not extract this archive within its limits.",
+      "header-invalid": "The 7z header is damaged or incomplete.",
       "header-unlock-failed": "Could not unlock the 7z header.",
       "listing-invalid": "The 7-Zip command returned an invalid listing.",
       "members-unlock-failed": "Could not unlock the selected 7z members.",
@@ -3005,6 +3005,7 @@
       "remove-merged-failed": "Could not remove empty merged source folder",
       "remove-staging-failed": "Could not remove staging before merging: {name}",
       "replace-removes-source": "Replacement would remove the transfer source.",
+      "replace-unsupported": "This filesystem cannot safely replace existing items. Choose Keep Both or Skip.",
       "source-changed": "The source folder changed.",
       "source-replaced": "The source folder moved or was replaced.",
       "special-file": "Special files cannot be transferred.",

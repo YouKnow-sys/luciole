@@ -57,6 +57,8 @@
 volatile std::sig_atomic_t g_stopRequested = 0;
 
 namespace {
+  constexpr const char* kNoTabForWindow = "Close a tab before opening another window."; // check-i18n:ignore-line
+  constexpr const char* kNoPageForWindow = "Too many Luciole pages are open.";          // check-i18n:ignore-line
   constexpr std::array<luciole::KeybindCommand, 9> kSelectTabCommands{
       luciole::KeybindCommand::SelectTab1, luciole::KeybindCommand::SelectTab2, luciole::KeybindCommand::SelectTab3,
       luciole::KeybindCommand::SelectTab4, luciole::KeybindCommand::SelectTab5, luciole::KeybindCommand::SelectTab6,
@@ -263,7 +265,7 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
   }
   const auto window = existing ? existing : newWindow();
   if (!window) {
-    throw std::runtime_error("Cannot create a Luciole window.");
+    throw std::runtime_error(m_pages.size() >= pageLimit ? kNoPageForWindow : kNoTabForWindow);
   }
   auto& host = *m_hosts.at(window);
   luciole::TabId first = 0;
@@ -275,7 +277,7 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
     }
   }
   for (const auto& location : request.locations) {
-    const auto tab = newTab(window, location);
+    const auto tab = newTab(window, location, PageSource::Launch);
     if (!tab) {
       break;
     }
@@ -284,11 +286,9 @@ void WorkspaceApplication::open(const luciole::InstanceRequest& request) {
   if (!first) {
     if (!existing) {
       host.surface.close();
+      throw std::runtime_error(kNoTabForWindow);
     }
-    throw std::runtime_error(
-        existing ? "Close a tab before opening another."        // check-i18n:ignore-line
-                 : "Close a tab before opening another window." // check-i18n:ignore-line
-    );
+    throw std::runtime_error("Close a tab before opening another.");
   }
   select(window, first);
   if (existing) {
@@ -318,11 +318,11 @@ void WorkspaceApplication::show(const luciole::FileManagerRequest& request) {
   const auto existing = m_defaults.singleWindow ? browsingWindow() : luciole::WindowId{0};
   const auto window = existing ? existing : newWindow();
   if (!window) {
-    throw std::runtime_error("Cannot create a Luciole window.");
+    throw std::runtime_error(m_pages.size() >= pageLimit ? kNoPageForWindow : kNoTabForWindow);
   }
   luciole::TabId first = 0;
   for (auto& [folder, items] : groups) {
-    const auto tab = newTab(window, folder);
+    const auto tab = newTab(window, folder, items.empty() ? PageSource::Launch : PageSource::Folder);
     if (!tab) {
       break;
     }
@@ -361,7 +361,7 @@ void WorkspaceApplication::choose(
   if (!tab) {
     call->fail();
     host.surface.close();
-    throw std::runtime_error("Too many Luciole pages are open.");
+    throw std::runtime_error(kNoPageForWindow);
   }
   auto footer =
       host.chooser->attach(*m_pages.at(tab), host.surface, host.dispatcher, [&host] { host.surface.close(); });
@@ -492,6 +492,7 @@ bool WorkspaceApplication::running() {
   // Without a window every job is cancelled, as closing the last window always did; the application exits once
   // they stop.
   if (!live) {
+    // Retire drag sources before archive jobs clean the stages their exports point to.
     m_clipboard.cancelDrag(true);
     m_hub.shutdown();
   }
@@ -801,7 +802,8 @@ void WorkspaceApplication::pointer(const PointerEvent& event) {
     return;
   }
   const auto x = static_cast<float>(event.sx), y = static_cast<float>(event.sy);
-  if (active.sidebarOverlays(x, y)) {
+  // The active toolbar's suggestions can cover the other pane or the split divider.
+  if (active.sidebarOverlays(x, y) || active.locationSuggestionsContain(x, y)) {
     cancelTabHoverScroll(*host);
     host->pointerPage = window.active;
     active.pointer(event);
@@ -958,10 +960,15 @@ void WorkspaceApplication::dispatch(InputDispatcher& dispatcher, const PointerEv
 }
 
 luciole::WindowId WorkspaceApplication::newWindow(std::unique_ptr<FileChooserSession> chooser) {
-  const auto id = m_model.addWindow();
-  if (!id) {
+  // Check the shared limits before creating a Wayland surface.
+  if (m_model.openTabCount() >= luciole::TabWorkspace::tabLimit || m_pages.size() >= pageLimit) {
     return 0;
   }
+  return createNativeWindow(std::move(chooser));
+}
+
+luciole::WindowId WorkspaceApplication::createNativeWindow(std::unique_ptr<FileChooserSession> chooser) {
+  const auto id = m_model.addWindow();
   auto host = std::make_unique<Host>(id, m_connection);
   if (chooser) {
     host->surface.setParent(chooser->request().parentWindow, chooser->request().modal);
@@ -1050,7 +1057,8 @@ luciole::WindowId WorkspaceApplication::browsingWindow() const {
 }
 
 luciole::TabId WorkspaceApplication::newTab(
-    luciole::WindowId window, std::optional<luciole::Location> location, luciole::TabId duplicate, bool activate
+    luciole::WindowId window, std::optional<luciole::Location> location, PageSource source, luciole::TabId duplicate,
+    bool activate
 ) {
   if (m_pages.size() >= pageLimit) {
     return 0;
@@ -1060,7 +1068,7 @@ luciole::TabId WorkspaceApplication::newTab(
   if (!id) {
     return 0;
   }
-  return createPage(window, id, std::move(location), duplicate, previous);
+  return createPage(window, id, std::move(location), duplicate, previous, source);
 }
 
 luciole::TabId WorkspaceApplication::newPane(
@@ -1074,12 +1082,12 @@ luciole::TabId WorkspaceApplication::newPane(
   if (!id) {
     return 0;
   }
-  return createPage(window, id, std::move(location), duplicate, previous);
+  return createPage(window, id, std::move(location), duplicate, previous, PageSource::Folder);
 }
 
 luciole::TabId WorkspaceApplication::createPage(
     luciole::WindowId window, luciole::TabId id, std::optional<luciole::Location> location, luciole::TabId duplicate,
-    luciole::TabId previous
+    luciole::TabId previous, PageSource source
 ) {
   auto& host = *m_hosts.at(window);
   auto settings = duplicate                    ? m_pages.at(duplicate)->options()
@@ -1166,7 +1174,13 @@ luciole::TabId WorkspaceApplication::createPage(
     }
     return std::nullopt;
   });
-  page->initialize(location ? std::optional(location->uri()) : std::nullopt);
+  if (!location) {
+    page->browser().home();
+  } else if (source == PageSource::Launch) {
+    page->openLaunchLocation(*location);
+  } else {
+    page->open(*location);
+  }
   if (duplicate) {
     page->duplicateFrom(*m_pages.at(duplicate));
   }
@@ -1226,14 +1240,14 @@ void WorkspaceApplication::execute(
   case WorkspaceCommand::NewBackgroundTab: {
     const bool activate =
         command == WorkspaceCommand::NewTab || (command == WorkspaceCommand::OpenTab && page.options().switchToNewTab);
-    if (!newTab(window, destination ? destination : page.location(), 0, activate)) {
+    if (!newTab(window, destination ? destination : page.location(), PageSource::Folder, 0, activate)) {
       page.workspaceError(i18n::tr("app.limit.tabs"));
     }
     break;
   }
   case WorkspaceCommand::Duplicate: {
     const auto record = m_model.windows().at(window);
-    const auto cloned = newTab(window, m_pages.at(record.primary)->location(), record.primary);
+    const auto cloned = newTab(window, m_pages.at(record.primary)->location(), PageSource::Folder, record.primary);
     if (cloned && record.secondary) {
       const auto auxiliary = newPane(window, m_pages.at(*record.secondary)->location(), *record.secondary);
       m_model.resize(window, record.fraction);
@@ -1261,6 +1275,10 @@ void WorkspaceApplication::execute(
     }
     break;
   case WorkspaceCommand::NewWindow: {
+    if (m_pages.size() >= pageLimit) {
+      page.workspaceError(i18n::tr("app.limit.pages"));
+      break;
+    }
     // Single-window mode turns an explicit new window into a tab of the current one.
     if (m_defaults.singleWindow) {
       if (!newTab(window, destination ? destination : page.location())) {
@@ -1275,7 +1293,7 @@ void WorkspaceApplication::execute(
         page.workspaceError(i18n::tr("app.limit.tabs-window"));
       }
     } else {
-      page.workspaceError(i18n::tr("app.limit.windows"));
+      page.workspaceError(i18n::tr("app.limit.tabs-window"));
     }
     break;
   }
@@ -1286,7 +1304,7 @@ void WorkspaceApplication::execute(
   case WorkspaceCommand::MoveWindow: {
     luciole::WindowId destinationWindow = 0;
     if (command == WorkspaceCommand::Detach) {
-      destinationWindow = m_defaults.singleWindow ? luciole::WindowId{0} : newWindow();
+      destinationWindow = m_defaults.singleWindow ? luciole::WindowId{0} : createNativeWindow();
     } else {
       for (const auto& [id, target] : m_hosts) {
         if (id > window && !target->closed) {
@@ -1420,14 +1438,9 @@ std::optional<luciole::SavedWindow> WorkspaceApplication::savedWindow(luciole::W
 }
 
 bool WorkspaceApplication::restoreWindow(luciole::WindowId window, const luciole::SavedWindow& saved) {
-  std::size_t openTabs = 0;
-  for (const auto& [id, record] : m_model.windows()) {
-    (void)id;
-    openTabs += record.tabs.size();
-  }
   const auto requiredPages =
       std::ranges::count_if(saved.tabs, [](const auto& tab) { return tab.secondary.has_value(); });
-  if (saved.tabs.size() > luciole::TabWorkspace::tabLimit - openTabs
+  if (saved.tabs.size() > luciole::TabWorkspace::tabLimit - m_model.openTabCount()
       || saved.tabs.size() + requiredPages > pageLimit - m_pages.size()) {
     return false;
   }

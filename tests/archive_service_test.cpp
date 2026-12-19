@@ -9,6 +9,7 @@
 #include "operations/archive_work.h"
 #include "operations/archive_xz_input.h"
 #include "test_check.h"
+#include "timestamp_fixture.h"
 
 #include <algorithm>
 #include <archive.h>
@@ -1569,10 +1570,10 @@ namespace {
     TEST_CHECK(service.error() && !fs::exists(fixture.root / "split-cancelled"));
     TEST_CHECK(service.extract(location(parts.front()), location(fixture.root / "split-replaced")));
     const auto replacement = passwordRequest(service, pump);
-    const auto original = read(parts[1]);
-    // Same bytes and pathname, a different inode: all volumes participate in the retry stamp.
-    fs::remove(parts[1]);
-    write(parts[1], original);
+    // Keep the original allocated until its replacement has a distinct inode.
+    const auto replacementPart = fixture.root / "replacement-part";
+    write(replacementPart, read(parts[1]));
+    fs::rename(replacementPart, parts[1]);
     TEST_CHECK(service.providePassword(replacement.id, "test password"));
     wait(service, pump);
     TEST_CHECK(service.error() && service.error()->kind == luciole::FileErrorKind::Changed);
@@ -1649,6 +1650,7 @@ namespace {
       TEST_CHECK(!service.error() && service.catalog());
       const auto known = service.catalog();
       write(renamed, original);
+      test::backdate(renamed);
       const auto destination = fixture.root / ("stale" + std::string(item.shortSuffix));
       TEST_CHECK(service.extract(location(renamed), location(destination), {}, known));
       wait(service, pump);
@@ -1857,6 +1859,7 @@ namespace {
       TEST_CHECK(!service.error() && opened && digest(read(*opened->location.nativePath())) == reference.sha256);
       TEST_CHECK((fs::status(*opened->location.nativePath()).permissions() & fs::perms::owner_exec) == fs::perms::none);
       write(source, bytes);
+      test::backdate(source);
       const auto stale = fixture.root / ("rar-stale-" + std::string(reference.name));
       TEST_CHECK(service.extract(location(source), location(stale), {}, known));
       wait(service, pump);
@@ -2760,6 +2763,7 @@ esac
       );
       TEST_CHECK((fs::status(*opened->location.nativePath()).permissions() & fs::perms::owner_exec) == fs::perms::none);
       write(source, bytes);
+      test::backdate(source);
       const auto stale = fixture.root / ("sevenzip-stale-" + std::string(reference.name));
       TEST_CHECK(service.extract(location(source), location(stale), {}, known));
       wait(service, pump);
@@ -2778,7 +2782,7 @@ esac
       if (failure == 0) {
         bad.resize(bad.size() - 1);
       } else if (failure == 1) {
-        bad[8] ^= 1;
+        bad[8] ^= 1; // Start header CRC, ignored by some libarchive versions.
       } else if (failure == 2) {
         bad[32] ^= 1;
       } else if (failure == 3) {
@@ -2797,6 +2801,12 @@ esac
       write(source, bad);
       luciole::ArchiveService service(limits);
       const auto destination = fixture.root / ("sevenzip-rejected-" + std::to_string(failure));
+      if (failure == 1 || failure == 7) {
+        TEST_CHECK(service.inspect(location(source)));
+        wait(service, pump);
+        TEST_CHECK(service.error() && service.error()->kind == luciole::FileErrorKind::InvalidArgument);
+        TEST_CHECK(!service.catalog() && !service.passwordRequest());
+      }
       TEST_CHECK(service.extract(location(source), location(destination)));
       wait(service, pump);
       if (!service.error()) {
@@ -2947,6 +2957,7 @@ esac
       wait(service, pump);
       TEST_CHECK(!service.error() && read(selected / "alias") == "XZ payload" && !fs::exists(selected / "file"));
       write(source, bytes);
+      test::backdate(source);
       const auto stale = fixture.root / ("xz-stale-" + std::to_string(variant));
       TEST_CHECK(service.extract(location(source), location(stale), {}, known));
       wait(service, pump);
@@ -3550,6 +3561,7 @@ int main(int argc, char** argv) {
     TEST_CHECK(child && g_subprocess_wait_check(child.get(), nullptr, nullptr));
     const luciole::GioPtr<GSubprocessLauncher> launcher(g_subprocess_launcher_new(G_SUBPROCESS_FLAGS_NONE));
     g_subprocess_launcher_setenv(launcher.get(), "PATH", "/luciole-no-helper-tools", TRUE);
+    g_subprocess_launcher_unsetenv(launcher.get(), "LUCIOLE_7Z");
     luciole::GioPtr<GSubprocess> native(
         g_subprocess_launcher_spawn(launcher.get(), nullptr, "/proc/self/exe", "--compressed-without-tools", nullptr)
     );

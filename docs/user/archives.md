@@ -31,7 +31,7 @@ Select files or folders in the archive, then drag the selection onto a folder or
 
 Luciole prepares the selection in private temporary storage when the receiver requests it. Large selections may take time and need free space in `TMPDIR`. The receiving file manager handles name conflicts and the final copy. Keep Luciole running until the receiving application has finished. Cancelled drags that never reach a destination discard their prepared files; successfully dropped temporary files remain until Luciole exits.
 
-Luciole also registers itself for archive types, so you can choose it as the default application for archives, for example to open ones downloaded in a chat app. `luciole path/to/archive.zip` does the same from a terminal: Luciole opens the archive's folder and browses the archive there.
+You can choose Luciole as the default application for archives or run `luciole path/to/archive.zip` from a terminal. Luciole opens the containing folder and browses the archive there. It also checks the detected file type, so a ZIP file with a name like `package.xdc` opens the same way.
 
 ## Extract
 
@@ -61,6 +61,8 @@ Opening or dragging archive members, creating archives and provider scratch file
 | Split ZIP `name.zip.001`, `.002`, ... | Select `.001`, with all contiguous parts beside it |
 | Spanned `.z01` sets | Not supported; split-archive creation is not supported either |
 | `dump.sql.gz` (`.gz`, `.bz2`, `.xz`, `.zst` without `.tar`) | Browses and extracts as one file without the suffix; size is unknown until extracted |
+
+Luciole refuses to open or extract a 7z archive if its start header is incomplete or fails its checksum.
 
 Luciole asks for a password when one is needed and never stores it.
 
