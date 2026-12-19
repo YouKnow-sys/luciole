@@ -13,6 +13,7 @@ class ScrollView;
 
 class ArchiveDialog final : public Flex {
 public:
+  // `format` and `level` are the opening choice; a format this build cannot write opens on the first writable one.
   ArchiveDialog(
       bool compress, std::string name, std::string destination,
       std::function<std::string(
@@ -20,7 +21,6 @@ public:
           const std::string&
       )>
           submit,
-      // `format` and `level` are the opening choice; a format this build cannot write opens on the first writable one.
       std::function<void()> cancel, std::size_t archiveCount, luciole::ArchiveFormat format,
       luciole::ArchiveCompressionLevel level
   );

@@ -384,7 +384,7 @@ void ArchiveController::openDialog(
           return i18n::tr("archive.error.start-failed");
         }
         if (compress) {
-          // Save only if something is changed.
+          // Save only the values that changed, so an untouched choice keeps following config.toml.
           const auto& current = m_page.settings();
           std::vector<luciole::OverrideEdit> edits;
           if (format != current.archiveFormat) {
