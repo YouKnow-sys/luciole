@@ -795,7 +795,8 @@ void BrowserPage::setForeignDrop(
 bool BrowserPage::popupOwns(wl_surface* surface) const {
   return (m_popupSurface && m_popupSurface->wlSurface() == surface)
       || m_submenus.owns(surface)
-      || m_dialogDropdown.owns(surface);
+      || m_dialogDropdown.owns(surface)
+      || m_textMenu.owns(surface);
 }
 
 bool BrowserPage::popupCapturesAllKeys() const {
@@ -1047,7 +1048,7 @@ void BrowserPage::outputChanged(wl_output* output) {
 }
 
 void BrowserPage::pointer(const PointerEvent& event) {
-  if (m_dialogDropdown.pointer(event)) {
+  if (m_dialogDropdown.pointer(event) || m_textMenu.pointer(event)) {
     return;
   }
   if (m_popupSurface != nullptr && event.type == PointerEvent::Type::Button && event.pressed) {
@@ -1098,6 +1099,14 @@ void BrowserPage::pointer(const PointerEvent& event) {
         x - content->x(), y - content->y(),
         event.type == PointerEvent::Type::Motion || event.type == PointerEvent::Type::Enter
     );
+  }
+  // Before the handlers below, so it also reaches the inline rename editor.
+  if (event.type == PointerEvent::Type::Button
+      && event.pressed
+      && event.button == BTN_RIGHT
+      && !m_dragDrop.dragging()
+      && m_textMenu.press(*input, x, y, event)) {
+    return;
   }
   const bool page = input == &dispatcher();
   if (page && event.type == PointerEvent::Type::Button) {
@@ -1388,6 +1397,9 @@ void BrowserPage::dispatchPointer(InputDispatcher& input, const PointerEvent& ev
 }
 
 void BrowserPage::keyboard(const KeyboardEvent& event) {
+  if (m_textMenu.key(event)) {
+    return;
+  }
   if (m_sidebar.key(event)) {
     return;
   }
@@ -3656,6 +3668,8 @@ void BrowserPage::closePopup() {
     m_preview.clear();
   }
   m_dialogDropdown.reset();
+  // A child popup goes before the dialog it sits on.
+  m_textMenu.close();
   m_activePopup.close();
   m_popupDispatcher.setSceneRoot(nullptr);
   m_popupDispatcher.setTextInputContext(nullptr, nullptr);
