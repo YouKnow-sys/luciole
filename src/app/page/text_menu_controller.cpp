@@ -1,6 +1,5 @@
 #include "app/page/text_menu_controller.h"
 
-#include "app/page/active_popup.h"
 #include "app/page/page_context.h"
 #include "clipboard/text_clipboard.h"
 #include "config/keybinds.h"
@@ -24,20 +23,30 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
+#include <memory>
 #include <utility>
 
 namespace {
 
-  Input* fieldAt(InputDispatcher& input, float x, float y) {
-    auto* area = input.inputAreaAt(x, y);
+  Input* fieldAt(const InputArea* area) {
     if (area == nullptr) {
       return nullptr;
     }
     if (auto* field = dynamic_cast<Input*>(area->textInputClient())) {
       return field;
     }
-    // The clear button is a separate input area parented to the field.
+    // The clear button is an area of its own inside the field.
     return dynamic_cast<Input*>(area->parent());
+  }
+
+  // Returns false once `area` is destroyed.
+  std::function<bool()> aliveCheck(InputArea& area) {
+    const auto alive = std::make_shared<bool>(true);
+    auto owner = std::make_shared<int>(0);
+    area.observeDestruction(owner, [alive](InputArea*) { *alive = false; });
+    // The observer is only registered while `owner` lives.
+    return [alive, owner = std::move(owner)] { return *alive; };
   }
 
 } // namespace
@@ -50,21 +59,34 @@ TextMenuController::TextMenuController(
 TextMenuController::~TextMenuController() { close(); }
 
 bool TextMenuController::press(InputDispatcher& input, float x, float y, const PointerEvent& event) {
-  if (!m_page.popupAvailable()) {
-    return false;
-  }
-  auto* field = fieldAt(input, x, y);
+  auto* area = input.inputAreaAt(x, y);
+  auto* field = fieldAt(area);
   if (field == nullptr) {
     return false;
   }
-  // shortcut: Input has no context-menu hook, so enable the right button, let the press focus the field, then
-  // restore the selection the press changed.
+  // Consumed even without a menu, so the page's other right-press handlers don't get it.
+  if (m_page.choosing() || !m_page.popupAvailable()) {
+    return true;
+  }
   auto* fieldArea = field->inputArea();
   const auto selection = field->textInputState();
-  fieldArea->setAcceptedButtons(InputArea::buttonMask({BTN_LEFT, BTN_RIGHT}));
-  input.pointerButton(x, y, BTN_RIGHT, true, event.serial, event.time, event.touch);
-  input.cancelPointerCapture();
-  // Focusing can destroy the field along with its container, so `field` is only safe if it still has focus.
+  const auto accepted = fieldArea->acceptedButtons();
+  const auto alive = aliveCheck(*fieldArea);
+  if (area == fieldArea) {
+    // shortcut: Input has no context-menu hook, so the right button is enabled for one press to focus the field and
+    // move the caret.
+    fieldArea->setAcceptedButtons(accepted | InputArea::buttonMask(BTN_RIGHT));
+    input.pointerButton(x, y, BTN_RIGHT, true, event.serial, event.time, event.touch);
+    input.cancelPointerCapture();
+  } else {
+    // The clear button takes no right press.
+    input.setFocus(fieldArea);
+  }
+  // Focusing can destroy the field along with its container.
+  if (!alive()) {
+    return true;
+  }
+  fieldArea->setAcceptedButtons(accepted);
   if (input.focusedArea() != fieldArea) {
     return true;
   }
@@ -95,11 +117,7 @@ void TextMenuController::open(Input& field, InputDispatcher& input, float x, flo
   m_menu->setMenuWidth(width);
   m_menu->setEntries(std::move(entries));
 
-  const auto alive = [this, lifetime = std::weak_ptr<int>(m_lifetime), dialog,
-                      generation = m_page.activePopup().generation()] {
-    // A dialog's field is destroyed when the page closes or replaces the dialog.
-    return !lifetime.expired() && (!dialog || m_page.activePopup().generation() == generation);
-  };
+  const auto alive = aliveCheck(*field.inputArea());
   auto* clipboard = &m_page.clipboard();
   m_menu->setOnActivate([this, &field, clipboard, alive](const ContextMenuControlEntry& entry) {
     // Queued ahead of dismiss()'s close: the clipboard needs a recent input serial.

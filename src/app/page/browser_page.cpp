@@ -804,7 +804,7 @@ bool BrowserPage::popupCapturesAllKeys() const {
   return focused != nullptr && focused->capturesAllKeys();
 }
 
-bool BrowserPage::popup() const { return m_popupSurface != nullptr; }
+bool BrowserPage::popup() const { return m_popupSurface != nullptr || m_textMenu.isOpen(); }
 
 // Modal dialogs and quick preview dim the window; menus, popovers and other outside-click dialogs leave it undimmed.
 bool BrowserPage::dimsWindow() const {
@@ -1100,20 +1100,14 @@ void BrowserPage::pointer(const PointerEvent& event) {
         event.type == PointerEvent::Type::Motion || event.type == PointerEvent::Type::Enter
     );
   }
-  // Before the handlers below, so it also reaches the inline rename editor.
-  if (event.type == PointerEvent::Type::Button
-      && event.pressed
-      && event.button == BTN_RIGHT
-      && !m_dragDrop.dragging()
-      && m_textMenu.press(*input, x, y, event)) {
-    return;
-  }
   const bool page = input == &dispatcher();
   if (page && event.type == PointerEvent::Type::Button) {
     if (event.pressed) {
       if (m_renameController.editingFile()) {
         if (m_renameController.inlineContains(x, y)) {
-          if (event.button != BTN_LEFT || m_renameController.submittingFile()) {
+          // A right press goes on to the text menu.
+          const bool textMenu = event.button == BTN_RIGHT && !m_dragDrop.dragging();
+          if ((event.button != BTN_LEFT && !textMenu) || m_renameController.submittingFile()) {
             if (!std::ranges::contains(m_swallowedInlineButtons, event.button)) {
               m_swallowedInlineButtons.push_back(event.button);
             }
@@ -1179,6 +1173,15 @@ void BrowserPage::pointer(const PointerEvent& event) {
       m_browserDirty = true;
       m_surface->requestUpdate();
     }
+  }
+  // After the press bookkeeping above, so a field gets it too, and before the handlers below, which would take
+  // the press from the inline rename editor.
+  if (event.type == PointerEvent::Type::Button
+      && event.pressed
+      && event.button == BTN_RIGHT
+      && !m_dragDrop.dragging()
+      && m_textMenu.press(*input, x, y, event)) {
+    return;
   }
   if (page && (m_detailsHeader.release(event, x, y) || m_detailsHeader.contextPress(event, x, y))) {
     return;

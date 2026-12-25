@@ -33,6 +33,7 @@ public:
   // The open menu swallows all keys.
   bool key(const KeyboardEvent& event);
   bool owns(const wl_surface* surface) const;
+  bool isOpen() const noexcept { return m_surface != nullptr; }
   // Must be called before the dialog under the menu is destroyed.
   void close();
 

@@ -2,6 +2,7 @@
 
 #include "core/text_clipboard.h"
 #include "i18n/i18n.h"
+#include "render/scene/input_area.h"
 #include "ui/controls/input.h"
 
 #include <algorithm>
@@ -19,7 +20,6 @@ namespace {
     return edit;
   }
 
-  // The selection that may leave the field: passwords never do.
   std::optional<luciole::TextRange> exportableSelection(const TextInputState& state) {
     if (state.purpose == TextInputPurpose::Password) {
       return std::nullopt;
@@ -64,9 +64,15 @@ void luciole::runTextEdit(Input& field, TextEdit action, TextClipboard& clipboar
     field.selectAll();
     break;
   case TextEdit::Paste:
-    clipboard.requestClipboardText([&field, alive](std::optional<std::string> text) {
-      // Committing an empty string would delete the selection.
-      if (alive() && text && !text->empty()) {
+    clipboard.requestClipboardText([&field, alive, value = field.value()](std::optional<std::string> text) {
+      // The answer can arrive after the field lost focus, was disabled or was edited. An empty one would delete the
+      // selection.
+      if (alive()
+          && text
+          && !text->empty()
+          && field.enabled()
+          && field.inputArea()->focused()
+          && field.value() == value) {
         field.textInputApplyEdit(commit(std::move(*text)));
       }
     });
@@ -78,7 +84,7 @@ void luciole::runTextEdit(Input& field, TextEdit action, TextClipboard& clipboar
       break;
     }
     clipboard.setClipboardText(field.value().substr(selection->start, selection->end - selection->start));
-    if (action == TextEdit::Cut) {
+    if (action == TextEdit::Cut && field.enabled()) {
       field.textInputApplyEdit(commit(""));
     }
     break;

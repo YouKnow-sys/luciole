@@ -1,4 +1,5 @@
 #include "core/text_clipboard.h"
+#include "render/scene/input_dispatcher.h"
 #include "test_check.h"
 #include "ui/controls/context_menu.h"
 #include "ui/controls/input.h"
@@ -8,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <print>
 #include <stdexcept>
@@ -33,6 +35,24 @@ namespace {
     }
 
     std::function<void(std::optional<std::string>)> request;
+  };
+
+  // Only a field on a dispatcher can take the focus that Paste requires.
+  class FocusedField {
+  public:
+    FocusedField() {
+      m_field = static_cast<Input*>(m_root.addChild(std::make_unique<Input>()));
+      m_dispatcher.setSceneRoot(&m_root);
+      m_dispatcher.setFocus(m_field->inputArea());
+    }
+
+    Input& field() const noexcept { return *m_field; }
+    void blur() { m_dispatcher.setFocus(nullptr); }
+
+  private:
+    Node m_root;
+    Input* m_field = nullptr;
+    InputDispatcher m_dispatcher;
   };
 
   bool fieldAlive() { return true; }
@@ -62,7 +82,6 @@ namespace {
     }
   }
 
-  // A right press moves the caret; the menu keeps a selection the press landed in.
   void pressSelectionChecks() {
     Input field;
     field.setValue("hello world");
@@ -73,7 +92,6 @@ namespace {
     luciole::keepTextSelection(field, before);
     TEST_CHECK(field.textInputState().cursor == 0 && field.textInputState().anchor == 5);
 
-    // Both edges count as inside the selection.
     for (const auto edge : {0, 5}) {
       field.selectRange(edge, edge);
       luciole::keepTextSelection(field, before);
@@ -153,6 +171,11 @@ namespace {
     TEST_CHECK(field.value() == "world");
     TEST_CHECK((changes == std::vector<std::string>{"world"}));
     TEST_CHECK(field.textInputState().cursor == 0 && field.textInputState().anchor == 0);
+
+    field.selectAll();
+    field.setEnabled(false);
+    luciole::runTextEdit(field, luciole::TextEdit::Cut, clipboard, fieldAlive);
+    TEST_CHECK(field.value() == "world");
   }
 
   void passwordChecks() {
@@ -169,7 +192,8 @@ namespace {
   }
 
   void pasteChecks() {
-    Input field;
+    FocusedField focused;
+    auto& field = focused.field();
     field.setValue("hello world");
     std::vector<std::string> changes;
     field.setOnChange([&changes](const std::string& value) { changes.push_back(value); });
@@ -180,7 +204,6 @@ namespace {
     TEST_CHECK(field.value() == "hello there");
     TEST_CHECK((changes == std::vector<std::string>{"hello there"}));
 
-    // Neither a missing nor an empty clipboard text may delete the selection.
     field.selectRange(0, 5);
     for (const auto& nothing : {std::optional<std::string>{}, std::optional<std::string>{""}}) {
       clipboard.text = nothing;
@@ -191,7 +214,8 @@ namespace {
 
   // The clipboard can answer after the field's dialog has closed.
   void latePasteChecks() {
-    Input field;
+    FocusedField focused;
+    auto& field = focused.field();
     field.setValue("old");
     LateClipboard clipboard;
     bool alive = true;
@@ -206,6 +230,49 @@ namespace {
     alive = false;
     clipboard.request("new");
     TEST_CHECK(field.value() == "old");
+  }
+
+  void unfocusedPasteChecks() {
+    FocusedField focused;
+    auto& field = focused.field();
+    field.setValue("old");
+    LateClipboard clipboard;
+    luciole::runTextEdit(field, luciole::TextEdit::Paste, clipboard, fieldAlive);
+    focused.blur();
+    clipboard.request("new");
+    TEST_CHECK(field.value() == "old");
+  }
+
+  void disabledPasteChecks() {
+    FocusedField focused;
+    auto& field = focused.field();
+    field.setValue("old");
+    LateClipboard clipboard;
+    luciole::runTextEdit(field, luciole::TextEdit::Paste, clipboard, fieldAlive);
+    field.setEnabled(false);
+    clipboard.request("new");
+    TEST_CHECK(field.value() == "old");
+  }
+
+  void editedPasteChecks() {
+    FocusedField focused;
+    auto& field = focused.field();
+    field.setValue("old");
+    LateClipboard clipboard;
+    luciole::runTextEdit(field, luciole::TextEdit::Paste, clipboard, fieldAlive);
+    TextInputEdit typing;
+    typing.commitText = "x";
+    typing.hasCommitText = true;
+    field.textInputApplyEdit(typing);
+    clipboard.request("new");
+    TEST_CHECK(field.value() == "oldx");
+
+    // A caret move is no edit: the text lands where the caret is now.
+    field.setValue("old");
+    luciole::runTextEdit(field, luciole::TextEdit::Paste, clipboard, fieldAlive);
+    field.selectRange(1, 1);
+    clipboard.request("new");
+    TEST_CHECK(field.value() == "onewld");
   }
 
   void selectAllChecks() {
@@ -228,6 +295,9 @@ int main() {
     passwordChecks();
     pasteChecks();
     latePasteChecks();
+    unfocusedPasteChecks();
+    disabledPasteChecks();
+    editedPasteChecks();
     selectAllChecks();
     std::println("text edit menu checks passed");
     return 0;

@@ -23,14 +23,13 @@ namespace luciole {
     std::size_t end;
   };
 
-  // nullopt when nothing is selected.
   std::optional<TextRange> textSelection(const TextInputState& state);
   // A right press on selected text moves the caret and drops the selection. Restores the selection of `before`
   // when the caret landed inside it.
   void keepTextSelection(Input& field, const TextInputState& before);
   // Cut and Copy are disabled without a selection and in password fields.
   std::vector<ContextMenuControlEntry> textEditEntries(const Input& field);
-  // The clipboard answers Paste asynchronously, so `alive` is checked before `field` is touched again.
+  // Paste is applied only if the field is still alive, focused, enabled and unchanged when the clipboard answers.
   void runTextEdit(Input& field, TextEdit action, TextClipboard& clipboard, const std::function<bool()>& alive);
 
 } // namespace luciole
