@@ -73,11 +73,17 @@ When Luciole draws its own title bar, as it always does on GNOME or with **Setti
 
 ## Keep everything in one window
 
-Enable **Settings → General → Single Window**. Launching Luciole with a path, or another application asking to show items, then opens tabs in the existing window. Launching without a path raises that window, and **New Window** opens a tab. File picker windows are unaffected. To open a new tab with each press of a keyboard shortcut, bind it to a command that passes a folder, such as `sh -c 'luciole ~'`.
+Enable **Settings → General → Single Window**. Launching Luciole with a path, or another application asking to show items, then opens tabs in the existing window. Running `luciole` alone raises that window. The launcher's **New Window** action and `luciole --new-window` open Home in a new tab. You can bind that command to a keyboard shortcut. File picker windows are unaffected.
 
 ## Restore tabs
 
-Enable **Settings → General → Restore Tabs from Last Closed Window** to reopen the last closed window's tabs once, in a new window or on startup without a requested location. Luciole restores the selected tabs and focused side. With **Tabs per Pane** off, each tab keeps its own split.
+Enable **Settings → General → Restore Tabs from Last Closed Window** to reopen your tabs, split panes and active folder when you start Luciole without a folder or open a new window. Each saved window reopens once. Luciole restores the selected tabs and focused side. With **Tabs per Pane** off, each tab keeps its own split. If you open a specific folder first, Luciole keeps the previous session until you change the new window.
+
+The launcher's **New Window** action and `luciole --new-window` skip restoration.
+
+Luciole saves one window after 22 seconds without a tab, pane or folder change, or after one minute of continuous changes. Closing a window saves a remaining window if one is open. Quitting saves the focused window immediately. If the desktop disconnects, Luciole tries to finish the save before exiting.
+
+Closing the last tab of the last window clears the restored session. Turning off the setting also clears it.
 
 Turning on **Tabs per Pane** or restoring a session with it on can put more than 32 folders in separate tabs. Close tabs until fewer than 32 remain to open another.
 
